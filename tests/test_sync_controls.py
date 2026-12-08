@@ -109,16 +109,44 @@ def test_request_mid_refresh_is_queued_not_raced(panel):
     p, _, _ = panel
     runs = []
     p._prepare_repos = lambda: None
-    p._start_scanner = lambda fetch: runs.append(fetch)
+    p._start_scanner = lambda fetch, only=None: runs.append(fetch)
+    p._start_heads_check = lambda: p._on_heads_checked(["x"], [])
     p._start_github_check = lambda: p._finish_refresh()
     p.refresh()
     p.scan_all()            # arrives mid-pipeline
     p.refresh()             # upgrades the queued rerun to a full one
     assert runs == [False] and p._rerun == "full"
-    p._on_scan_complete()   # local done -> fetch
+    p._on_scan_complete()   # local done -> heads check -> fetch
     p._on_scan_complete()   # fetch done -> github -> finish -> rerun
     assert runs == [False, True, False]
     assert p._rerun is None and p.refreshing
+
+
+def test_refresh_fetches_only_repos_that_moved(panel):
+    p, paths, _ = panel
+    fetched = []
+    p._prepare_repos = lambda: None
+    p._start_scanner = lambda fetch, only=None: fetched.append((fetch, only))
+    p._start_heads_check = lambda: p._on_heads_checked([paths["b2"]], [])
+    p._start_github_check = lambda: p._finish_refresh()
+    p.refresh()
+    p._on_scan_complete()   # local done -> check -> fetch of b2 alone
+    assert fetched == [(False, None), (True, {paths["b2"]})]
+    p._on_scan_complete()
+    assert not p.refreshing
+
+
+def test_refresh_skips_fetch_when_nothing_moved(panel):
+    p, _, _ = panel
+    fetched = []
+    p._prepare_repos = lambda: None
+    p._start_scanner = lambda fetch, only=None: fetched.append(fetch)
+    p._start_heads_check = lambda: p._on_heads_checked([], [])
+    github = []
+    p._start_github_check = lambda: (github.append(1), p._finish_refresh())
+    p.refresh()
+    p._on_scan_complete()
+    assert fetched == [False] and github == [1] and not p.refreshing
 
 
 def test_ticks_clear_after_a_ticked_pull_finishes(panel):

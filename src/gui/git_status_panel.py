@@ -6,12 +6,14 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QScrollArea, QFrame, QProgressBar, QComboBox, QMessageBox, QInputDialog,
+    QApplication,
 )
 
 from src.config.settings import Settings, RepoInfo, RepoSync
 from src.core.repo_scanner import (
     RepoScannerThread, RepoStatus, GitHubSyncThread, RemoteRepo,
-    SyncCheckThread, SyncReport, classify_sync, newest_first,
+    RemoteHeadsThread, SyncCheckThread, SyncReport, classify_sync,
+    newest_first,
 )
 from src.core.git_operations import GitWorker, CloneWorker
 from src.core.process_launcher import (
@@ -184,11 +186,14 @@ class GitStatusPanel(QWidget):
         self.new_project_btn.clicked.connect(self._on_new_project)
         top_row.addWidget(self.new_project_btn)
 
-        # The one read-only control: local scan (instant), then fetch, then a
+        # The one read-only control: local scan (instant), then a batched
+        # GitHub check, then a fetch of just the repos that moved, then a
         # GitHub check for uncloned repos. Everything that changes a repo is
         # down in the action row, so this button is always safe to press.
         self.refresh_btn = QPushButton("Refresh")
-        self.refresh_btn.setToolTip("Rescan repos and fetch from origin")
+        self.refresh_btn.setToolTip(
+            "Rescan repos, ask GitHub which ones have new commits, and fetch "
+            "only those\nShift+click to fetch every repo")
         self.refresh_btn.clicked.connect(self.refresh)
         top_row.addWidget(self.refresh_btn)
         layout.addLayout(top_row)
@@ -377,11 +382,14 @@ class GitStatusPanel(QWidget):
 
         self._pending_clones: list[RemoteRepo] = []
         self._last_uncloned: set[str] = set()
-        # Refresh pipeline: None when idle, else "local" / "fetch" / "github".
-        # A request that arrives mid-pipeline is queued in _rerun ("local" or
-        # "full") rather than racing the running one.
+        # Refresh pipeline: None when idle, else "local" / "check" / "fetch" /
+        # "github". A request that arrives mid-pipeline is queued in _rerun
+        # ("local", "full" or "fetch_all") rather than racing the running one.
         self._stage: str | None = None
         self._full_refresh = False
+        self._fetch_all = False  # Shift+Refresh: skip the check, fetch all
+        self._heads_check: RemoteHeadsThread | None = None
+        self._heads_total = 0  # repos the last heads check covered
         self._rerun: str | None = None
         self._busy = False  # a commit/push/pull/clone batch is running
 
@@ -465,20 +473,23 @@ class GitStatusPanel(QWidget):
     def stop_workers(self):
         """Stop any running background threads for a clean shutdown."""
         from src.core.process_launcher import stop_worker
-        for attr in ("_scanner", "_git_worker", "_gh_sync", "_clone_worker",
-                     "_auto_commit_worker", "_tile_worker"):
+        for attr in ("_scanner", "_heads_check", "_git_worker", "_gh_sync",
+                     "_clone_worker", "_auto_commit_worker", "_tile_worker"):
             stop_worker(getattr(self, attr, None))
         for worker in list(self._gate_workers):
             stop_worker(worker)
 
     # --- Refresh pipeline ------------------------------------------------------
     #
-    # refresh(): local scan -> fetch -> GitHub check (the Refresh button).
+    # refresh(): local scan -> remote-heads check -> fetch of the repos that
+    # moved -> uncloned-repo check (the Refresh button). Shift+Refresh skips
+    # the heads check and fetches every repo.
     # scan_all(): local scan only — after an operation, where git already
     # knows the result and a network round trip would add nothing.
 
     def refresh(self):
-        self._request_scan("full")
+        shift = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        self._request_scan("fetch_all" if shift else "full")
 
     def scan_all(self):
         self._request_scan("local")
@@ -487,11 +498,15 @@ class GitStatusPanel(QWidget):
     def refreshing(self) -> bool:
         return self._stage is not None
 
+    _SCAN_RANK = {"local": 0, "full": 1, "fetch_all": 2}
+
     def _request_scan(self, kind: str):
         if self._stage is not None:
-            self._rerun = "full" if "full" in (kind, self._rerun) else "local"
+            self._rerun = max(kind, self._rerun or "local",
+                              key=self._SCAN_RANK.__getitem__)
             return
-        self._full_refresh = kind == "full"
+        self._full_refresh = kind in ("full", "fetch_all")
+        self._fetch_all = kind == "fetch_all"
         if self._full_refresh:
             # Re-derived by the GitHub stage; dropping it now means a stale
             # list can't be cloned into a just-switched account's folder.
@@ -523,8 +538,9 @@ class GitStatusPanel(QWidget):
         log_repo_sync(self.log, sync)
         self._build_cards()
 
-    def _start_scanner(self, fetch: bool):
-        repos = newest_first([r for r in self.settings.repos if r.exists()],
+    def _start_scanner(self, fetch: bool, only: set[str] | None = None):
+        repos = newest_first([r for r in self.settings.repos if r.exists()
+                              and (only is None or r.path in only)],
                              self._statuses)
         self._scan_count = 0
         self._scan_total = len(repos)
@@ -561,8 +577,11 @@ class GitStatusPanel(QWidget):
         # repos.
         self._apply_filters()
         if self._stage == "local" and self._full_refresh:
-            self._stage = "fetch"
-            self._start_scanner(fetch=True)
+            if self._fetch_all:
+                self._stage = "fetch"
+                self._start_scanner(fetch=True)
+            else:
+                self._start_heads_check()
             return
         if self._stage == "fetch":
             failed = [s for s in self._statuses.values()
@@ -589,6 +608,37 @@ class GitStatusPanel(QWidget):
             self._start_github_check()
             return
         self._finish_refresh()
+
+    def _start_heads_check(self):
+        """Ask GitHub, in a few batched queries, which repos have moved."""
+        self._stage = "check"
+        repos = [r for r in self.settings.repos if r.exists()]
+        # A repo with no status yet (its scan failed) has nothing to compare,
+        # so it reads as unknown and is fetched.
+        statuses = [self._statuses.get(r.path)
+                    or RepoStatus(path=r.path, label=r.label) for r in repos]
+        self._heads_total = len(statuses)
+        self.scan_label.setText("Checking remotes...")
+        self._heads_check = RemoteHeadsThread(statuses, parent=self)
+        self._heads_check.checked.connect(self._on_heads_checked)
+        self._heads_check.start()
+
+    def _on_heads_checked(self, paths: list, errors: list):
+        self._heads_check = None
+        for err in errors:
+            self.log.log_info(f"Quick check couldn't ask GitHub ({err}) "
+                              "— fetching those repos instead")
+        if not paths:
+            self.log.log_ok(f"All {_plural(self._heads_total, 'repo')} "
+                            "match GitHub — nothing to fetch")
+            self._stage = "github"
+            self._start_github_check()
+            return
+        self.log.log_info(f"Fetching {len(paths)} of "
+                          f"{_plural(self._heads_total, 'repo')} "
+                          "(changed on the remote, or not checkable on GitHub)")
+        self._stage = "fetch"
+        self._start_scanner(fetch=True, only=set(paths))
 
     def _finish_refresh(self):
         self._stage = None

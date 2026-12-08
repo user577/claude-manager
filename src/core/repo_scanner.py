@@ -52,6 +52,12 @@ class RepoStatus:
     unpushed_branches: list[str] = field(default_factory=list)
     # The repo has no remote configured at all, so nothing here can be synced.
     no_remote: bool = False
+    # "owner/name" when the only remote is origin on github.com, else "". With
+    # origin_refs (branch -> sha of refs/remotes/origin/*) it lets Refresh ask
+    # GitHub for many repos' branch heads in one query instead of fetching
+    # each repo to find out whether anything moved.
+    github_slug: str = ""
+    origin_refs: dict[str, str] = field(default_factory=dict)
     error: str | None = None
 
     @property
@@ -187,6 +193,155 @@ def unpushed_branches(repo_path: str) -> list[str]:
     return found
 
 
+_GITHUB_URL_RE = re.compile(
+    r"^(?:https?://(?:[^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)"
+    r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
+
+
+def github_slug(url: str) -> str:
+    """"owner/name" for a github.com remote URL, else ""."""
+    m = _GITHUB_URL_RE.match(url.strip())
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def _origin_heads(repo_path: str) -> tuple[str, dict[str, str]]:
+    """(github slug of origin, {branch: sha} of refs/remotes/origin/*)."""
+    r = _git(repo_path, "config", "--get", "remote.origin.url")
+    slug = github_slug(r.stdout) if r.returncode == 0 else ""
+    if not slug:
+        return "", {}
+    r = _git(repo_path, "for-each-ref", "--format=%(objectname) %(refname)",
+             "refs/remotes/origin")
+    prefix = "refs/remotes/origin/"
+    refs = {}
+    for line in r.stdout.splitlines():
+        sha, _, ref = line.partition(" ")
+        if ref.startswith(prefix) and ref != prefix + "HEAD":
+            refs[ref[len(prefix):]] = sha
+    return slug, refs
+
+
+# GitHub answers this many repos per GraphQL query. Small batches run in
+# parallel finish sooner than a few big ones (measured: 155 repos in 1.5s at
+# 15, 6s at 50).
+HEADS_BATCH = 15
+# Branches read per repo. A repo with more can't be judged from one page, so
+# it gets a real fetch instead.
+HEADS_PAGE = 100
+
+
+def heads_query(slugs: list[str]) -> str:
+    """A GraphQL query for the branch heads of each repo, aliased r0, r1..."""
+    parts = []
+    for i, slug in enumerate(slugs):
+        owner, name = slug.split("/", 1)
+        parts.append(
+            f"r{i}: repository(owner: {json.dumps(owner)}, name: "
+            f"{json.dumps(name)}) {{ refs(refPrefix: \"refs/heads/\", "
+            f"first: {HEADS_PAGE}) {{ pageInfo {{ hasNextPage }} "
+            f"nodes {{ name target {{ oid }} }} }} }}")
+    return "query { " + " ".join(parts) + " }"
+
+
+def parse_heads(slugs: list[str], data: dict) -> dict[str, dict[str, str]]:
+    """{slug: {branch: sha}} for each repo GitHub fully answered for.
+
+    A repo left out (not found, no access, too many branches to see in one
+    page) has unknown heads, which callers treat as "fetch it".
+    """
+    heads = {}
+    for i, slug in enumerate(slugs):
+        repo = data.get(f"r{i}") or {}
+        refs = repo.get("refs") or {}
+        if not refs or (refs.get("pageInfo") or {}).get("hasNextPage", True):
+            continue
+        heads[slug] = {n["name"]: (n.get("target") or {}).get("oid", "")
+                       for n in refs.get("nodes") or []}
+    return heads
+
+
+def needs_fetch(status: RepoStatus,
+                heads: dict[str, dict[str, str]]) -> bool:
+    """Whether this repo must be fetched for its ahead/behind to be current.
+
+    False only when GitHub's branch heads all match the local origin/* refs
+    already. A branch deleted on GitHub doesn't count: a plain fetch doesn't
+    prune, so it wouldn't change anything either. A repo with no remote has
+    nothing to fetch.
+    """
+    if status.no_remote:
+        return False
+    remote = heads.get(status.github_slug) if status.github_slug else None
+    if remote is None:
+        return True
+    return any(status.origin_refs.get(branch) != sha
+               for branch, sha in remote.items())
+
+
+def fetch_remote_heads(slugs: list[str],
+                       max_workers: int = 12) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Branch heads for many GitHub repos in a few batched `gh` queries.
+
+    Returns (heads by slug, errors). Repos missing from the result, including
+    whole batches whose query failed, are simply unknown.
+    """
+    slugs = sorted(set(slugs))
+    batches = [slugs[i:i + HEADS_BATCH]
+               for i in range(0, len(slugs), HEADS_BATCH)]
+
+    def run(batch: list[str]):
+        try:
+            r = subprocess.run(
+                ["gh", "api", "graphql", "-f", f"query={heads_query(batch)}"],
+                capture_output=True, text=True, timeout=30,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except Exception as e:
+            return {}, str(e)
+        # A repo that isn't found fails the call but the others still come
+        # back in `data`, so parse stdout whatever the exit code.
+        try:
+            data = json.loads(r.stdout or "{}").get("data") or {}
+        except ValueError:
+            data = {}
+        err = "" if data else ((r.stderr.strip() or "gh api graphql failed")
+                               .splitlines()[0])
+        return parse_heads(batch, data), err
+
+    heads, errors = {}, []
+    if not batches:
+        return heads, errors
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(batches))) as ex:
+        for found, err in ex.map(run, batches):
+            heads.update(found)
+            if err and err not in errors:
+                errors.append(err)
+    return heads, errors
+
+
+class RemoteHeadsThread(QThread):
+    """Quick Refresh check: which repos' GitHub branches have moved.
+
+    ``checked`` carries the paths that need a real fetch, plus any query
+    errors (those repos are included in the paths, so nothing is skipped
+    because the check failed).
+    """
+    checked = Signal(list, list)  # (paths: list[str], errors: list[str])
+
+    def __init__(self, statuses: list[RepoStatus], parent=None):
+        super().__init__(parent)
+        self.statuses = statuses
+
+    def run(self):
+        try:
+            heads, errors = fetch_remote_heads(
+                [s.github_slug for s in self.statuses if s.github_slug])
+        except Exception as e:
+            heads, errors = {}, [str(e)]
+        self.checked.emit(
+            [s.path for s in self.statuses if needs_fetch(s, heads)], errors)
+
+
 def _fetch(repo_path: str, timeout: int) -> str | None:
     """Fetch the default remote; the first line of the failure, else None."""
     try:
@@ -244,6 +399,8 @@ def scan_one(repo: RepoInfo, fetch: bool = False) -> RepoStatus:
         status.diverged = status.ahead > 0 and status.behind > 0
         r = _git(repo.path, "remote")
         status.no_remote = r.returncode == 0 and not r.stdout.split()
+        if r.returncode == 0 and r.stdout.split() == ["origin"]:
+            status.github_slug, status.origin_refs = _origin_heads(repo.path)
         # The checked-out branch's own unpushed commits already show as ahead
         # when it has a remote counterpart; list it only when it has none.
         status.unpushed_branches = [
