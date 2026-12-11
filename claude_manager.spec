@@ -116,6 +116,9 @@ a = Analysis(
     ],
     datas=[
         ("app_icon.ico", "."),
+        # Shipped as source: the app copies it out and Claude Code runs it
+        # under a system Python as the local-worker MCP server.
+        ("src/core/local_worker_server.py", "."),
     ],
     hiddenimports=_discover_src_modules(),
     hookspath=[],

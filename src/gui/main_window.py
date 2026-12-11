@@ -114,7 +114,7 @@ class MainWindow(QMainWindow):
         self.ollama_dot.setFixedWidth(28)
         self.ollama_dot.setAlignment(Qt.AlignCenter)
         self.ollama_dot.setCursor(Qt.PointingHandCursor)
-        self.ollama_dot.setToolTip("Ollama: checking...")
+        self.ollama_dot.setToolTip("Ollama: checking... (click to set up the local worker)")
         self.ollama_dot.setStyleSheet(
             "color: #6e6e6e; font-size: 16px; background: transparent;"
         )
@@ -439,28 +439,10 @@ class MainWindow(QMainWindow):
         self.ollama_dot.setToolTip(tip)
 
     def _show_ollama_info(self):
-        """Show ollama details when the status dot is clicked."""
-        status = self._ollama_status
-        if not status:
-            QMessageBox.information(self, "Ollama Status", "Status not yet checked.")
-            return
-        if status["running"]:
-            models = status["models"]
-            model_list = "\n".join(f"  - {m}" for m in models) if models else "  (none)"
-            text = (
-                f"<b>Status:</b> Running<br>"
-                f"<b>Version:</b> {status['version']}<br><br>"
-                f"<b>Available models:</b><pre>{model_list}</pre>"
-            )
-        else:
-            text = (
-                "<b>Status:</b> Not running<br><br>"
-                "Start Ollama with:<br>"
-                "<code>ollama serve</code><br><br>"
-                "Or install with:<br>"
-                "<code>winget install Ollama.Ollama</code>"
-            )
-        QMessageBox.information(self, "Ollama Status", text)
+        """Open the Local Worker dialog when the status dot is clicked."""
+        from src.gui.local_worker_dialog import LocalWorkerDialog
+        LocalWorkerDialog(self.settings, self).exec()
+        self._check_ollama()
 
     def _show_shortcuts(self):
         from PySide6.QtWidgets import QMessageBox

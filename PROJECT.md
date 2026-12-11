@@ -25,7 +25,7 @@ Two tabs: **Git** (status, batch operations, launching) and **Projects** (descri
 - **Single-instance enforcement** — Windows mutex prevents duplicate app windows
 - **VS Code Dark+ theme** — conventional charcoal/blue color scheme
 
-A local-LLM (Ollama) backend exists in `src/core/process_launcher.py` with no UI attached. It is retained for reuse on machines that run local models, and carries a documented defect — see the comment at the top of the Ollama section before wiring a front end onto it.
+A local Qwen model (Ollama on the GPU) works as a delegated coding worker: the `local-worker` MCP server (`src/core/local_worker_server.py`) lets any Opus session hand scoped tasks to it, each in its own git worktree. The Ollama dot opens the dialog that sets it all up. See [`docs/local-worker.md`](docs/local-worker.md).
 
 ## Requirements
 
@@ -83,6 +83,8 @@ claude-manager/
 │   │   ├── usage_tracker.py       # Live 5h/7d usage limits
 │   │   ├── github_accounts.py     # gh account listing / switching; pins GH_TOKEN
 │   │   ├── process_launcher.py    # Claude launch, wt.exe argv, Ollama framework
+│   │   ├── local_worker_server.py # MCP server: delegate tasks to local Qwen (stdlib only)
+│   │   ├── local_worker_setup.py  # Install/register the worker, tune Ollama
 │   │   └── window_manager.py      # Window tiling via Win32 API (ctypes)
 │   └── gui/
 │       ├── main_window.py         # Tab container, toolbar, meters, Ollama dot
@@ -90,13 +92,15 @@ claude-manager/
 │       ├── project_panel.py       # Projects tab: description / plans / history
 │       ├── settings_dialog.py     # Repo management, tag editor
 │       ├── commit_confirm_dialog.py  # Diff preview before commit
+│       ├── local_worker_dialog.py # Ollama dot: install, pull, tune, register, self-test
 │       ├── styles.py              # VS Code Dark+ stylesheet + status colors
 │       └── widgets/
 │           ├── log_output.py      # Timestamped colored log
 │           ├── usage_meter.py     # Toolbar usage + commit meters
 │           └── repo_status_card.py  # Checkbox, dot, details, launch buttons
-├── tests/                         # 157 tests
+├── tests/                         # 210 tests
 ├── docs/
+│   ├── local-worker.md            # Hybrid Opus + local Qwen worker: design, setup, benchmarks
 │   └── ollama-setup-guide.html    # Local LLM setup guide
 ├── claude_manager.spec            # PyInstaller config (auto-discovers src modules)
 ├── installer.iss                  # Inno Setup config
@@ -172,7 +176,15 @@ as "none of these repos belong here".
   - Builds command with flags: `--permission-mode`, `--model`, `--worktree`, `--continue`/`--name`, initial prompt
   - Each instance gets a unique window title (`Claude-{label}-{uid}`)
   - After launching, finds windows by title and tiles them using `window_manager`
-- **Ollama framework** (no UI): `get_ollama_models()`, `get_ollama_status()`, health/test/pull workers, and `LaunchWorker`'s `backend="local"` branch. Retained for reuse elsewhere — see the KNOWN DEFECT comment in the file; the local launch path does not currently work
+- **Ollama framework**: `get_ollama_status()` feeds the toolbar dot. `LaunchWorker`'s `backend="local"` branch (a whole session on the local model) has no UI; it sets `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, which Ollama 0.14+ accepts natively
+
+### Local worker (`src/core/local_worker_server.py`, `local_worker_setup.py`)
+
+- **Why an MCP tool, not a subagent**: a subagent's `model:` only selects a model on the session's own endpoint (Anthropic), so it can't reach Ollama. The server runs a separate headless `claude -p --bare` whose only endpoint is Ollama, so Opus stays the main model
+- **Stdlib only, shipped as source**: bundled via the spec's `datas`, copied to `%LOCALAPPDATA%\ClaudeManager\local-worker\server.py`, registered with `claude mcp add local-worker --scope user` under a system Python (never a `.venv`, never the WindowsApps stub). The name must precede `-e`, which is variadic
+- **Locality is enforced**: `--bare` skips OAuth/keychain, the only key is `ollama`, every model alias maps to the local model, and a dead `HTTPS_PROXY` (127.0.0.1:9) blocks the internet
+- **Isolation**: one worktree + `local-worker/*` branch per run; the server commits the result (excluding `__pycache__` and similar junk) and runs `test_command` itself
+- **Restarting Ollama** goes through `explorer.exe`: launched as our own child, the tray app starts but its `ollama serve` never comes up
 
 ### Window Manager (`src/core/window_manager.py`)
 
@@ -259,7 +271,7 @@ fix (`gh auth refresh -h github.com -s read:user`) instead of a misleading zero.
 uv run pytest
 ```
 
-157 tests covering settings (save/load, discovery, dedup, per-account folder scoping, missing-folder cleanup and rename following), project info (description sources, fallbacks), launch commands (wt.exe argv, semicolon escaping, session-marker scrub), git operations (.pyc cleanup, run_git wrapper), window manager (layout calculations, edge cases), urgency and recent-activity sorts, card selection, the sync controls (Pull/Push/Clone targeting and counts, the single Refresh), GitHub clone discovery, ahead/behind inference for branches pushed without an upstream, commit-counter scope detection, and the pre-launch sync gate (classification, prompt text, remote-URL parsing, the offline fast path, and a real-git fetch → pull → launch run), and new-project kickoff (cmd-safe prompt, folder naming, deferred rename, the button end to end).
+210 tests covering settings (save/load, discovery, dedup, per-account folder scoping, missing-folder cleanup and rename following), project info (description sources, fallbacks), launch commands (wt.exe argv, semicolon escaping, session-marker scrub), git operations (.pyc cleanup, run_git wrapper), window manager (layout calculations, edge cases), urgency and recent-activity sorts, card selection, the sync controls (Pull/Push/Clone targeting and counts, the single Refresh), GitHub clone discovery, ahead/behind inference for branches pushed without an upstream, commit-counter scope detection, and the pre-launch sync gate (classification, prompt text, remote-URL parsing, the offline fast path, and a real-git fetch → pull → launch run), and new-project kickoff (cmd-safe prompt, folder naming, deferred rename, the button end to end), and the local worker (Ollama-only environment, locked-down argv, worktree isolation with real git, junk exclusion, the discard path guard, the MCP handshake, user-scope registration).
 
 ## Dependencies
 

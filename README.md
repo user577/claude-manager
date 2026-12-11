@@ -88,6 +88,16 @@ There are also bulk actions:
   `README.md` and `PLAN.md`, scaffolds it, commits, and can optionally create the GitHub
   repo.
 
+### Local worker: delegate routine work to a GPU model
+
+Click the Ollama dot in the toolbar. The dialog installs Ollama, pulls `qwen3.8:27b`,
+tunes the server, and registers a `local-worker` MCP server with Claude Code at user
+scope. From then on, every Claude Code session (Opus stays the main model) can hand
+scoped tasks to the local model with `run_task`. Each task runs in its own git worktree
+and branch, with the internet blocked. The server runs your tests itself and returns a
+JSON summary; Opus reviews the branch and merges it. Details and benchmarks are in
+[`docs/local-worker.md`](docs/local-worker.md).
+
 ### Projects tab: what each repo is
 
 - An auto-derived one-line description for every repo, taken from `PROJECT.md` /
@@ -255,7 +265,7 @@ on a system Python, so keep the `--python-preference only-managed` flag.
 
 ```bash
 uv sync
-uv run pytest        # 157 tests
+uv run pytest        # 210 tests
 uv run python main.py
 ```
 
@@ -277,10 +287,8 @@ inherited Claude session variables, folder pruning rules).
 - **Windows only.** Window tiling, the single-instance lock and the Windows Terminal
   launch path are all Win32-specific.
 - **Agent Team is experimental.** It depends on Claude Code's Agent Teams feature.
-- **No local-model front end.** An Ollama backend exists in
-  `src/core/process_launcher.py`, but no UI uses it and its launch path has a known defect
-  (documented in the file). [`docs/ollama-setup-guide.html`](docs/ollama-setup-guide.html)
-  covers the setup side.
+- **The local worker is slower and weaker than Opus.** It suits routine, well-specified
+  tasks. Opus reviews every branch it returns. See [`docs/local-worker.md`](docs/local-worker.md).
 - **Tiling uses the primary monitor only.**
 
 ## License

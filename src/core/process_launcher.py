@@ -15,18 +15,12 @@ _ollama_model_cache: list[str] | None = None
 
 # --- Ollama / local-backend framework ---------------------------------------
 #
-# Retained with no UI on this install: the machinery below (model listing,
-# health, test, pull, and LaunchWorker's backend="local" branch) is kept so a
-# machine that actually runs local models can wire a front end back onto it.
-#
-# KNOWN DEFECT — the local launch path does not work as written. LaunchWorker
-# exports ANTHROPIC_BASE_URL=http://localhost:11434, but Claude Code speaks the
-# Anthropic Messages API (/v1/messages) and Ollama serves only its native
-# /api/* plus an OpenAI-compatible /v1/chat/completions. The first request 404s.
-# OllamaTestWorker below probes /v1/chat/completions, which *does* exist, so
-# "Test" reports success while an actual launch fails — do not read a passing
-# test as proof the backend works. Making this real needs a translation shim
-# (or an Ollama build that serves /v1/messages), not a config tweak.
+# The local model is used through the local-worker MCP server
+# (local_worker_server.py): Opus stays the session's model and delegates tasks
+# to Qwen in Ollama. OllamaHealthWorker feeds the toolbar dot. LaunchWorker's
+# backend="local" branch (a whole session on the local model) has no UI;
+# Ollama 0.14+ serves the Anthropic /v1/messages API natively, so it needs
+# only the base URL and an auth token, no translation shim.
 
 
 def stop_worker(thread, wait_ms: int = 3000) -> bool:
@@ -347,10 +341,12 @@ class LaunchWorker(QThread):
 
             # Build the shell command — prepend env vars for local backend
             if self.backend == "local":
+                # No space before "&&": cmd's `set` keeps trailing spaces.
                 shell_cmd = (
-                    f"set ANTHROPIC_BASE_URL=http://localhost:11434"
-                    f" && set ANTHROPIC_API_KEY=ollama"
-                    f" && {claude_cmd}"
+                    "set ANTHROPIC_BASE_URL=http://localhost:11434&& "
+                    "set ANTHROPIC_AUTH_TOKEN=ollama&& "
+                    "set ANTHROPIC_API_KEY=&& "
+                    f"{claude_cmd}"
                 )
             else:
                 shell_cmd = claude_cmd
