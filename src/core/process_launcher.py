@@ -266,6 +266,28 @@ def build_wt_command(title: str, cwd: str, shell_cmd: str,
     ]
 
 
+def local_env_prefix(model: str) -> str:
+    """cmd.exe prefix that points a whole Claude Code session at local Ollama.
+
+    The auth token takes precedence over the user's Claude login, and the
+    API key is cleared so a stray cloud key can't be sent. Every model alias
+    maps to the local model, so background calls (titles, subagents) stay
+    local too. No space before "&&": cmd's `set` keeps trailing spaces.
+    """
+    pairs = [
+        ("ANTHROPIC_BASE_URL", "http://127.0.0.1:11434"),
+        ("ANTHROPIC_AUTH_TOKEN", "ollama"),
+        ("ANTHROPIC_API_KEY", ""),
+        ("ANTHROPIC_MODEL", model),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", model),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", model),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", model),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", model),
+        ("API_TIMEOUT_MS", "1800000"),
+    ]
+    return "".join(f"set {k}={v}&& " for k, v in pairs)
+
+
 def _make_title(label: str, uid: str) -> str:
     return f"Claude-{label}-{uid}"
 
@@ -341,13 +363,7 @@ class LaunchWorker(QThread):
 
             # Build the shell command — prepend env vars for local backend
             if self.backend == "local":
-                # No space before "&&": cmd's `set` keeps trailing spaces.
-                shell_cmd = (
-                    "set ANTHROPIC_BASE_URL=http://localhost:11434&& "
-                    "set ANTHROPIC_AUTH_TOKEN=ollama&& "
-                    "set ANTHROPIC_API_KEY=&& "
-                    f"{claude_cmd}"
-                )
+                shell_cmd = local_env_prefix(self.local_model) + claude_cmd
             else:
                 shell_cmd = claude_cmd
 

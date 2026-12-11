@@ -310,8 +310,14 @@ class GitStatusPanel(QWidget):
         self.model_combo = QComboBox()
         for label, key in (("Default", "default"), ("Haiku", "haiku"),
                            ("Sonnet", "sonnet"), ("Opus", "opus"),
-                           ("Fable", "fable")):
+                           ("Fable", "fable"), ("Local (Qwen)", "local")):
             self.model_combo.addItem(label, key)
+        self.model_combo.setItemData(
+            self.model_combo.count() - 1,
+            "The whole session runs on the local model in Ollama (no cloud "
+            "tokens). Set up from the Ollama dot in the toolbar.",
+            Qt.ToolTipRole,
+        )
         idx = self.model_combo.findData(self.settings.model)
         if idx >= 0:
             self.model_combo.setCurrentIndex(idx)
@@ -916,13 +922,16 @@ class GitStatusPanel(QWidget):
     def _start_tiled(self, repos, layout_key: str):
         self.log.log_info(f"Launching {len(repos)} tiled instance(s)...")
         self.launch_tiled_btn.setEnabled(False)
+        model = self.model_combo.currentData()
+        local = model == "local"
         self._tile_worker = LaunchWorker(
             repos=repos,
             layout=layout_key,
             count=len(repos),
             permission_mode="default",
-            model=self.model_combo.currentData(),
-            backend="cloud",
+            model="default" if local else model,
+            backend="local" if local else "cloud",
+            local_model=(self.settings.local_model or "qwen3.8:27b") if local else "",
             # Same directory guardrail the per-card launches inject, as system
             # context so the session doesn't open on a task-less user turn.
             system_prompt=self._guardrail_multi(repos),

@@ -17,6 +17,11 @@ Opus session (cloud)                    local-worker MCP server (python, stdio)
   │ discard_worktree(worktree)
 ```
 
+Two related guides:
+- To run a whole session on Qwen, pick **Local (Qwen)** in the Launch Tiled model picker.
+- For other repos, including an app's own LLM features (addr2plan), see
+  [local-model-integration.md](local-model-integration.md).
+
 ## Why it is built this way
 
 - **A subagent cannot do this.** A subagent's `model:` field picks a model ID on the

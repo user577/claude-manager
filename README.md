@@ -80,7 +80,7 @@ There are also bulk actions:
 
 - **Launch Tiled** (`Ctrl+L`) opens Claude in every ticked repo and arranges the windows
   in a 2×2 grid or a vertical, horizontal or single layout. The model can be Default,
-  Haiku, Sonnet, Opus or Fable. The layout and model are remembered.
+  Haiku, Sonnet, Opus, Fable or Local (Qwen in Ollama, no cloud tokens). The layout and model are remembered.
 - **Auto Commit** starts one Sonnet session per dirty repo to review the changes and write
   the commits.
 - **New Project** creates a blank repo and opens Claude there to interview you (goal,
@@ -97,6 +97,10 @@ scoped tasks to the local model with `run_task`. Each task runs in its own git w
 and branch, with the internet blocked. The server runs your tests itself and returns a
 JSON summary; Opus reviews the branch and merges it. Details and benchmarks are in
 [`docs/local-worker.md`](docs/local-worker.md).
+
+To try the local model on its own, pick **Local (Qwen)** in the Launch Tiled model picker.
+That opens a whole Claude Code session on Qwen. Using it from other repos and apps is
+covered in [`docs/local-model-integration.md`](docs/local-model-integration.md).
 
 ### Projects tab: what each repo is
 
@@ -265,7 +269,7 @@ on a system Python, so keep the `--python-preference only-managed` flag.
 
 ```bash
 uv sync
-uv run pytest        # 210 tests
+uv run pytest        # 211 tests
 uv run python main.py
 ```
 

@@ -98,7 +98,7 @@ claude-manager/
 │           ├── log_output.py      # Timestamped colored log
 │           ├── usage_meter.py     # Toolbar usage + commit meters
 │           └── repo_status_card.py  # Checkbox, dot, details, launch buttons
-├── tests/                         # 210 tests
+├── tests/                         # 211 tests
 ├── docs/
 │   ├── local-worker.md            # Hybrid Opus + local Qwen worker: design, setup, benchmarks
 │   └── ollama-setup-guide.html    # Local LLM setup guide
@@ -271,7 +271,7 @@ fix (`gh auth refresh -h github.com -s read:user`) instead of a misleading zero.
 uv run pytest
 ```
 
-210 tests covering settings (save/load, discovery, dedup, per-account folder scoping, missing-folder cleanup and rename following), project info (description sources, fallbacks), launch commands (wt.exe argv, semicolon escaping, session-marker scrub), git operations (.pyc cleanup, run_git wrapper), window manager (layout calculations, edge cases), urgency and recent-activity sorts, card selection, the sync controls (Pull/Push/Clone targeting and counts, the single Refresh), GitHub clone discovery, ahead/behind inference for branches pushed without an upstream, commit-counter scope detection, and the pre-launch sync gate (classification, prompt text, remote-URL parsing, the offline fast path, and a real-git fetch → pull → launch run), and new-project kickoff (cmd-safe prompt, folder naming, deferred rename, the button end to end), and the local worker (Ollama-only environment, locked-down argv, worktree isolation with real git, junk exclusion, the discard path guard, the MCP handshake, user-scope registration).
+211 tests covering settings (save/load, discovery, dedup, per-account folder scoping, missing-folder cleanup and rename following), project info (description sources, fallbacks), launch commands (wt.exe argv, semicolon escaping, session-marker scrub, the local-model env prefix), git operations (.pyc cleanup, run_git wrapper), window manager (layout calculations, edge cases), urgency and recent-activity sorts, card selection, the sync controls (Pull/Push/Clone targeting and counts, the single Refresh), GitHub clone discovery, ahead/behind inference for branches pushed without an upstream, commit-counter scope detection, and the pre-launch sync gate (classification, prompt text, remote-URL parsing, the offline fast path, and a real-git fetch → pull → launch run), and new-project kickoff (cmd-safe prompt, folder naming, deferred rename, the button end to end), and the local worker (Ollama-only environment, locked-down argv, worktree isolation with real git, junk exclusion, the discard path guard, the MCP handshake, user-scope registration).
 
 ## Dependencies
 

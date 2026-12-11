@@ -22,6 +22,18 @@ def test_command_shape():
     assert cmd[7:9] == ["cmd.exe", "/k"]
 
 
+def test_local_env_prefix_routes_everything_to_ollama():
+    from src.core.process_launcher import local_env_prefix
+    p = local_env_prefix("qwen3.8:27b")
+    assert "set ANTHROPIC_BASE_URL=http://127.0.0.1:11434&& " in p
+    assert "set ANTHROPIC_AUTH_TOKEN=ollama&& " in p
+    assert "set ANTHROPIC_API_KEY=&& " in p  # cleared, not left as a space
+    for alias in ("MODEL", "DEFAULT_OPUS_MODEL", "DEFAULT_SONNET_MODEL",
+                  "DEFAULT_HAIKU_MODEL"):
+        assert f"set ANTHROPIC_{alias}=qwen3.8:27b&& " in p
+    assert " &&" not in p  # cmd's set would keep the trailing space
+
+
 def test_escape_prompt_flattens_newlines():
     # cmd.exe /k treats an embedded newline as a command terminator, which
     # would truncate the prompt mid-sentence.
