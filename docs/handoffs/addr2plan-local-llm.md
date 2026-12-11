@@ -51,6 +51,22 @@ In both runs the envelope's `modelUsage` named only `qwen3.8:27b`. **But
 `total_cost_usd` came back as 0.008**: Claude Code prices models it doesn't know from its
 own table. Step 3 below handles this.
 
+## Branch and working copy
+
+The user's main checkout is on `block-sweep-fixes`, which has one unpushed commit and is
+unrelated to this work. **Leave that checkout and branch alone.** You were started with
+`--worktree local-llm`, so you are in your own worktree on your own branch. Before
+changing anything:
+
+1. Run `git log --oneline -1` and `git log --oneline -1 main`.
+2. If your branch has no commits of its own yet and doesn't start at `main`, run
+   `git reset --hard main`. That's safe on a fresh branch with no work on it.
+3. Confirm `git log --oneline -1` now matches `main`, and that `git status` is clean.
+4. Install the backend dependencies in this worktree (`cd backend && uv sync`) before
+   running tests.
+
+All commits go on this branch. Don't merge it into `main` or `block-sweep-fixes`.
+
 ## Ground rules
 
 - Work in `backend/`. Run commands from there: `uv run pytest -q`, `uv run ruff check .`,
@@ -232,7 +248,9 @@ the raw outputs next to it.
 - [ ] With no new env vars set, behaviour is unchanged (test 3's "no env for cloud" proves it).
 - [ ] Step 7's live checks pass for photo and chat, with log and usage evidence in the report.
 - [ ] `experiments/local-llm/RESULTS.md` written, with a per-task recommendation.
-- [ ] Nothing pushed, and `frontend/package-lock.json` untouched.
+- [ ] All work on the `local-llm` worktree branch, started from `main`. Nothing pushed,
+      and the user's `block-sweep-fixes` checkout and its `frontend/package-lock.json`
+      untouched.
 - [ ] A final report to the user covering:
   - what changed, file by file;
   - the test count before and after;
